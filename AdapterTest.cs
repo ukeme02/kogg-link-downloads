@@ -1,5 +1,5 @@
 // Smoke test for the published assembly, on a disposable hosted Windows runner.
-// Open and release the temporary interface without changing default routes.
+// Exercise route activation only on an ephemeral GitHub-hosted VM.
 using System;
 using System.IO;
 using System.Linq;
@@ -22,7 +22,7 @@ class AdapterTest {
                 !ip.UnicastAddresses.Any(a => a.Address.ToString() == "fd73:6b6f:6767::2"))
                 throw new InvalidOperationException("Tunnel addresses or MTU were incorrect.");
             Console.WriteLine("PASS Windows loaded Wintun and assigned both tunnel addresses and MTU.");
-            // Only address the virtual peer in its own /30. No internet route is installed.
+            // First address the virtual peer in its own /30.
             var read = type.GetMethod("Read", BindingFlags.NonPublic | BindingFlags.Instance);
             bool found = false;
             using (var udp = new UdpClient(new IPEndPoint(IPAddress.Parse("10.234.73.2"),0))) {
@@ -48,6 +48,33 @@ class AdapterTest {
             }
             if (!found) throw new Exception("No application UDP payload reached Wintun.");
             Console.WriteLine("PASS Windows app payload reached the tunnel adapter.");
+            // Verify the actual temporary IPv4 and IPv6 split routes. Dispose
+            // immediately after a local, synchronous lookup. No traffic is forwarded.
+            type.GetMethod("ActivateRoutes", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(adapter,null);
+            var best = new byte[28];
+            best[0] = 2; // sockaddr_in, AF_INET
+            best[4] = 1; best[5] = 1; best[6] = 1; best[7] = 1;
+            uint index;
+            if (GetBestInterfaceEx(best,out index) != 0 || index != ip.GetIPv4Properties().Index)
+                throw new Exception("Lower IPv4 route failed.");
+            best[4] = 208;
+            if (GetBestInterfaceEx(best,out index) != 0 || index != ip.GetIPv4Properties().Index)
+                throw new Exception("Upper IPv4 route failed.");
+            best = new byte[28];
+            best[0] = 23; best[8] = 0x26; best[9] = 0x06; best[10] = 0x47; best[26] = 0x11; best[27] = 0x11;
+            if (GetBestInterfaceEx(best,out index) != 0 || index != ip.GetIPv6Properties().Index)
+                throw new Exception("IPv6 route failed.");
         }
+        Console.WriteLine("PASS Windows selected the tunnel for IPv4 and IPv6 routing.");
+        for(int i=0; i<30; i++) {
+            if (!NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name.StartsWith("KOGG Bond "))) {
+                Console.WriteLine("PASS Temporary adapter removed.");
+                return;
+            }
+            System.Threading.Thread.Sleep(100);
+        }
+        throw new Exception("Tunnel interface remained after disposal.");
     }
+    [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
+    private static extern uint GetBestInterfaceEx(byte[] dest, out uint index);
 }
