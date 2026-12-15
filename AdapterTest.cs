@@ -62,10 +62,12 @@ class AdapterTest {
                 throw new Exception("Upper IPv4 route failed.");
             best = new byte[28];
             best[0] = 23; best[8] = 0x26; best[9] = 0x06; best[10] = 0x47; best[26] = 0x11; best[27] = 0x11;
+            byte[] row = new byte[128], source = new byte[28];
             uint error = 0;
             int expected = ip.GetIPv6Properties().Index;
             for(int attempt = 0;attempt < 30;attempt++) {
-                error = GetBestInterfaceEx(best,out index);
+                error = GetBestRoute2(IntPtr.Zero,0,IntPtr.Zero,best,0,row,source);
+                index = BitConverter.ToUInt32(row,8);
                 if (error == 0 && index == expected) break;
                 System.Threading.Thread.Sleep(100);
             }
@@ -76,7 +78,9 @@ class AdapterTest {
                     throw new Exception("Windows did not use the tunnel for application IPv6 traffic.");
                 Console.WriteLine("PASS Windows selected the tunnel address for an IPv6 UDP socket.");
             }
-            if (error != 0 || index != expected) throw new Exception("IPv6 route failed.");
+            if (error != 0 || index != expected || row[40]!=1 ||
+                !new IPAddress(source.Skip(8).Take(16).ToArray()).Equals(IPAddress.Parse("fd73:6b6f:6767::2")))
+                throw new Exception("Unexpected IPv6 route, prefix or source.");
         }
         Console.WriteLine("PASS Windows selected the tunnel for IPv4 and IPv6 routing.");
         for(int i=0; i<30; i++) {
@@ -90,4 +94,7 @@ class AdapterTest {
     }
     [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
     private static extern uint GetBestInterfaceEx(byte[] dest, out uint index);
+    [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
+    private static extern uint GetBestRoute2(IntPtr luid, uint index, IntPtr address, byte[] destination,
+        uint flags, [System.Runtime.InteropServices.Out] byte[] route, [System.Runtime.InteropServices.Out] byte[] source);
 }
