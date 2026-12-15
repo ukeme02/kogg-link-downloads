@@ -62,8 +62,21 @@ class AdapterTest {
                 throw new Exception("Upper IPv4 route failed.");
             best = new byte[28];
             best[0] = 23; best[8] = 0x26; best[9] = 0x06; best[10] = 0x47; best[26] = 0x11; best[27] = 0x11;
-            if (GetBestInterfaceEx(best,out index) != 0 || index != ip.GetIPv6Properties().Index)
-                throw new Exception("IPv6 route failed.");
+            uint error = 0;
+            int expected = ip.GetIPv6Properties().Index;
+            for(int attempt = 0;attempt < 30;attempt++) {
+                error = GetBestInterfaceEx(best,out index);
+                if (error == 0 && index == expected) break;
+                System.Threading.Thread.Sleep(100);
+            }
+            Console.WriteLine("IPv6 selected {0}, expected {1}, lookup status {2}",index,expected,error);
+            using(var socket = new UdpClient(AddressFamily.InterNetworkV6)) {
+                socket.Connect(IPAddress.Parse("2606:4700::1111"), 53);
+                if (!((IPEndPoint)socket.Client.LocalEndPoint).Address.Equals(IPAddress.Parse("fd73:6b6f:6767::2")))
+                    throw new Exception("Windows did not use the tunnel for application IPv6 traffic.");
+                Console.WriteLine("PASS Windows selected the tunnel address for an IPv6 UDP socket.");
+            }
+            if (error != 0 || index != expected) throw new Exception("IPv6 route failed.");
         }
         Console.WriteLine("PASS Windows selected the tunnel for IPv4 and IPv6 routing.");
         for(int i=0; i<30; i++) {
