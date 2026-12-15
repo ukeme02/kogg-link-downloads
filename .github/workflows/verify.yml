@@ -1,0 +1,69 @@
+name: Check public installer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  ASSET: https://github.com/ukeme02/kogg-link-downloads/releases/download/v0.6.0/KOGG-LINK-Setup-x64.msi
+jobs:
+  linux-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify release, extract Linux helper and exercise two encrypted paths
+        run: |
+          curl -fsSL --retry 3 "$ASSET" -o setup.msi
+          sha256sum -c SHA256SUMS
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq msitools
+          mkdir -p package
+          msiextract -C package setup.msi > /dev/null
+          cd "$(dirname "$(find package -name device-relay.mjs -print -quit)")"
+          bash -n bond/setup-device.sh
+          sudo env PATH="$PATH" bash tests/linux-device.sh
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release, install, check the Windows tunnel adapter and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest $env:ASSET -OutFile setup.msi
+          if ((Get-FileHash setup.msi).Hash -ne ((Get-Content SHA256SUMS) -split ' ')[0]) { throw 'SHA256 mismatch' }
+          $msi = (Resolve-Path setup.msi).Path
+          $local = Join-Path $env:LOCALAPPDATA 'Programs/KOGG LINK'
+          $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'KOGG LINK'
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart ADMINSHORTCUT=1 /L*v setup.log" -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode) {
+            Select-String -Path setup.log -Pattern 'Return value 3|error [0-9]{4}' -Context 5,2
+            throw "Install returned $($install.ExitCode)"
+          }
+          try {
+            foreach ($name in @('KOGG LINK','KOGG LINK (Administrator)','KOGG LINK Edge Bar')) {
+              if (!(Test-Path "$start/$name.lnk")) { throw "Missing shortcut $name" }
+            }
+            if ((Get-Item "$local/KOGG LINK.exe").VersionInfo.ProductVersion -ne '0.6.0') { throw 'Unexpected application version' }
+            & "$local/runtime/node.exe" --check "$local/server.mjs"
+            if ($LASTEXITCODE) { throw 'Bundled runtime check failed' }
+            $tool = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            $dir = "$local/runtime/bond"
+            & $tool /nologo /target:exe /platform:x64 "/out:$dir/AdapterTest.exe" AdapterTest.cs
+            if ($LASTEXITCODE) { throw 'Test build failed' }
+            & "$dir/AdapterTest.exe"
+            if ($LASTEXITCODE) { throw 'Windows adapter test failed' }
+            Remove-Item -LiteralPath "$dir/AdapterTest.exe"
+          } finally {
+            $remove = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
+            if ($remove.ExitCode -or (Test-Path "$local/KOGG LINK.exe") -or (Test-Path "$start/KOGG LINK.lnk")) { throw 'Uninstall failed' }
+            Write-Host 'PASS Windows Installer removed the app and shortcut.'
+          }
