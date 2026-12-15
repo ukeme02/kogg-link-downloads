@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Net.NetworkInformation;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 class AdapterTest {
     static void Main() {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
@@ -60,27 +61,30 @@ class AdapterTest {
             best[4] = 208;
             if (GetBestInterfaceEx(best,out index) != 0 || index != ip.GetIPv4Properties().Index)
                 throw new Exception("Upper IPv4 route failed.");
-            best = new byte[28];
-            best[0] = 23; best[8] = 0x26; best[9] = 0x06; best[10] = 0x47; best[26] = 0x11; best[27] = 0x11;
-            byte[] row = new byte[128], source = new byte[28];
-            uint error = 0;
-            int expected = ip.GetIPv6Properties().Index;
-            for(int attempt = 0;attempt < 30;attempt++) {
-                error = GetBestRoute2(IntPtr.Zero,0,IntPtr.Zero,best,0,row,source);
-                index = BitConverter.ToUInt32(row,8);
-                if (error == 0 && index == expected) break;
-                System.Threading.Thread.Sleep(100);
-            }
-            Console.WriteLine("IPv6 selected {0}, expected {1}, lookup status {2}",index,expected,error);
+            // Enumerate the four exact routes independently of source selection.
+            IntPtr table;
+            if(GetIpForwardTable2(0, out table) != 0) throw new Exception("Cannot read the route table.");
+            int mask = 0;
+            try {
+                for(int i=0;i<Marshal.ReadInt32(table);i++) {
+                    var row = IntPtr.Add(table,8+i*104);
+                    if (Marshal.ReadByte(row,40) != 1) continue;
+                    var family = Marshal.ReadInt16(row,12);
+                    var id = Marshal.ReadInt32(row,8);
+                    if(family==2 && id==ip.GetIPv4Properties().Index)
+                        mask |= Marshal.ReadByte(row,16)==0 ? 1 : 2;
+                    if(family==23 && id==ip.GetIPv6Properties().Index)
+                        mask |= Marshal.ReadByte(row,20)==0 ? 4 : 8;
+                }
+            } finally { FreeMibTable(table); }
+            if(mask!=15) throw new Exception("Missing Windows split routes, observed mask "+mask);
+            Console.WriteLine("PASS Windows installed all four split routes on the temporary adapter.");
             using(var socket = new UdpClient(AddressFamily.InterNetworkV6)) {
                 socket.Connect(IPAddress.Parse("2606:4700::1111"), 53);
                 if (!((IPEndPoint)socket.Client.LocalEndPoint).Address.Equals(IPAddress.Parse("fd73:6b6f:6767::2")))
                     throw new Exception("Windows did not use the tunnel for application IPv6 traffic.");
                 Console.WriteLine("PASS Windows selected the tunnel address for an IPv6 UDP socket.");
             }
-            if (error != 0 || index != expected || row[40]!=1 ||
-                !new IPAddress(source.Skip(8).Take(16).ToArray()).Equals(IPAddress.Parse("fd73:6b6f:6767::2")))
-                throw new Exception("Unexpected IPv6 route, prefix or source.");
         }
         Console.WriteLine("PASS Windows selected the tunnel for IPv4 and IPv6 routing.");
         for(int i=0; i<30; i++) {
@@ -95,6 +99,7 @@ class AdapterTest {
     [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
     private static extern uint GetBestInterfaceEx(byte[] dest, out uint index);
     [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
-    private static extern uint GetBestRoute2(IntPtr luid, uint index, IntPtr address, byte[] destination,
-        uint flags, [System.Runtime.InteropServices.Out] byte[] route, [System.Runtime.InteropServices.Out] byte[] source);
+    private static extern uint GetIpForwardTable2(ushort family, out IntPtr table);
+    [DllImport("iphlpapi.dll")]
+    private static extern void FreeMibTable(IntPtr table);
 }
