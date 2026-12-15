@@ -29,11 +29,22 @@ class AdapterTest {
                 byte[] body = Guid.NewGuid().ToByteArray();
                 var target = new IPEndPoint(IPAddress.Parse("10.234.73.1"),22441);
                 byte[] buffer = new byte[65536];
-                for(int i=0;i<15 && !found;i++) {
-                    udp.Send(body,body.Length,target);
+                // Startup traffic (e.g. multicast discovery) can precede the test datagram.
+                // Drain it until the deadline, sending at most 4 probes per second.
+                var started = System.Diagnostics.Stopwatch.StartNew();
+                long nextSend = 0;
+                int frames = 0, valid = 0;
+                while (!found && started.ElapsedMilliseconds < 8000) {
+                    if (started.ElapsedMilliseconds >= nextSend) {
+                        udp.Send(body,body.Length,target);
+                        nextSend = started.ElapsedMilliseconds + 250;
+                    }
                     int size = (int)read.Invoke(adapter,new object[]{buffer});
+                    frames++;
+                    if (size != 0) valid++;
                     found = size == 28+body.Length && buffer[9]==17 && body.SequenceEqual(buffer.Skip(28).Take(body.Length));
                 }
+                Console.WriteLine("Read calls {0}, valid packets {1}, elapsed {2} ms",frames,valid,started.ElapsedMilliseconds);
             }
             if (!found) throw new Exception("No application UDP payload reached Wintun.");
             Console.WriteLine("PASS Windows app payload reached the tunnel adapter.");
