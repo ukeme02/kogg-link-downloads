@@ -4,7 +4,9 @@
 
 This repository distributes Windows builds and checks the published installer. KOGG LINK runs in its own window with a local dashboard and floating speed widgets. Windows 10 or 11 x64 and Microsoft Edge WebView2 are required.
 
-Device-wide bonding is in beta. It requires Windows 10 version 2004 or later, administrator access, Ethernet and Wi-Fi, and a dedicated Linux relay you control. The installer includes the relay setup guide and tools. No hosted relay is included.
+**Share browsing** uses Ethernet and Wi-Fi for separate HTTPS connections in a new Chrome or Edge window. It needs no server and leaves other apps on their usual connection.
+
+Version 0.9.0 prepares the Windows app for managed bonding. **The hosted relay service is not online yet.** Device-wide bonding remains in beta and requires a dedicated Linux relay you control, Windows 10 version 2004 or later, administrator access, Ethernet and Wi-Fi. The app includes a private relay setup wizard. Hosting and data charges may apply.
 
 For a manual installation, check the SHA-256 hash against the release notes and exit KOGG LINK from the system tray first. The current MSI has no Windows publisher signature.
 
