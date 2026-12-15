@@ -11,10 +11,11 @@ ssh-keygen -q -t ed25519 -N '' -f "$fixture/client"
 export expected="$(ssh-keygen -lf "$fixture/server.pub" | awk '{print $2}')"
 sudo mkdir -p /run/sshd
 sudo /usr/sbin/sshd -f /dev/null -p 21322 -h "$fixture/server" \
-  -o ListenAddress=127.0.0.1 -o PidFile="$fixture/sshd.pid" \
+  -o UsePAM=yes -o KbdInteractiveAuthentication=no -E "$fixture/sshd.log" -o ListenAddress=127.0.0.1 -o PidFile="$fixture/sshd.pid" \
   -o AllowUsers="$tester" -o PermitRootLogin=no -o AuthenticationMethods=publickey \
   -o DisableForwarding=yes -o PasswordAuthentication=no -o AuthorizedKeysFile="$fixture/client.pub"
 cleanup() {
+  sudo grep -Ei 'bad ownership|refused|locked|account|not allowed|failed|invalid|authentication|error:' "$fixture/sshd.log" | cut -c1-145 || true
   sudo systemctl disable --now kogg-browser.service 2>/dev/null || true
   sudo kill "$(sudo cat "$fixture/sshd.pid")" || true
 }
