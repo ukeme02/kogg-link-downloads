@@ -4,7 +4,7 @@ on:
 permissions:
   contents: read
 env:
-  ASSET: https://github.com/ukeme02/kogg-link-downloads/releases/download/v0.7.0/KOGG-LINK-Setup-x64.msi
+  ASSET: https://github.com/ukeme02/kogg-link-downloads/releases/download/v0.8.0/KOGG-LINK-Setup-x64.msi
 jobs:
   linux-relay:
     runs-on: ubuntu-latest
@@ -27,6 +27,11 @@ jobs:
           cd "$(dirname "$(find package -name device-relay.mjs -print -quit)")"
           bash -n bond/setup-device.sh
           sudo env PATH="$PATH" bash tests/linux-device.sh
+      - name: Pair a private browser relay using a local SSH server
+        run: |
+          sudo apt-get install -y -qq openssh-server
+          cd "$(dirname "$(find package -name device-relay.mjs -print -quit)")"
+          bash "$GITHUB_WORKSPACE/VerifyRelay.sh"
   windows-upgrade:
     runs-on: windows-latest
     timeout-minutes: 5
@@ -34,7 +39,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Upgrade an existing install with the signed feed and automatic restart
+      - name: Use the installed updater to verify, download, install and relaunch the release
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -70,7 +75,7 @@ jobs:
             foreach ($name in @('KOGG LINK','KOGG LINK (Administrator)','KOGG LINK Edge Bar')) {
               if (!(Test-Path "$start/$name.lnk")) { throw "Missing shortcut $name" }
             }
-            if ((Get-Item "$local/KOGG LINK.exe").VersionInfo.ProductVersion -ne '0.7.0') { throw 'Unexpected application version' }
+            if ((Get-Item "$local/KOGG LINK.exe").VersionInfo.ProductVersion -ne '0.8.0') { throw 'Unexpected application version' }
             & "$local/runtime/node.exe" --check "$local/server.mjs"
             if ($LASTEXITCODE) { throw 'Bundled runtime check failed' }
             $tool = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"

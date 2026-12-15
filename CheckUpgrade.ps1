@@ -15,6 +15,10 @@ $work = Join-Path $env:RUNNER_TEMP "upgrade-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_A
 $stamp = Join-Path $work 'handoff.txt'
 $candidate = Join-Path $PSScriptRoot 'setup.msi'
 $manifest = Join-Path $PSScriptRoot 'windows-installer.json'
+$targetVersion = '0.8.0'
+$baselineVersion = '0.7.0'
+$baselineHash = '097fab385c662eb937cf7612d1e87e7325acad0cf2c94c7bda760eee4d3bc082'
+$baselineRegistration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9E625276-C5F0-8C66-BD80-349CC011EDDE}'
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\KOGG LINK'
 $appPath = Join-Path $installDir 'KOGG LINK.exe'
 $stateDir = Join-Path $env:LOCALAPPDATA 'KOGG LINK'
@@ -80,31 +84,30 @@ if (-not $Verify) {
     }
     $null = New-Item -Path $work -ItemType Directory
     $previous = Join-Path $work 'baseline.msi'
-    $baselineUrl = 'https://github.com/ukeme02/kogg-link-downloads/releases/download/v0.6.0/KOGG-LINK-Setup-x64.msi'
+    $baselineUrl = "https://github.com/ukeme02/kogg-link-downloads/releases/download/v$baselineVersion/KOGG-LINK-Setup-x64.msi"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -UseBasicParsing -Uri $baselineUrl -OutFile $previous -TimeoutSec 45
-    if ((Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne '41be76ac89121d9bf35f3e25d85e22c9e79dd95809462109c18b7e13f3ae0ec6') {
+    if ((Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne $baselineHash) {
         throw 'Baseline installer hash mismatch.'
     }
     Invoke-TestMsi ('/i "{0}" ADMINSHORTCUT=1 DESKTOPSHORTCUT=1' -f $previous)
-    Assert-Installed '0.6.0'
+    Assert-Installed $baselineVersion
     $null = [IO.Directory]::CreateDirectory($stateDir)
     [IO.File]::WriteAllText($prefs, $canary)
-    Write-Host 'PASS Installed 0.6.0 with both optional shortcuts and saved preferences.'
+    Write-Host "PASS Installed $baselineVersion with both optional shortcuts and saved preferences."
 
-    # The workflow checks setup.msi before this script. Load the updater from its
-    # administrative image so the installed program stays unlocked during upgrade.
-    $stage = Join-Path $work 'image'
-    Invoke-TestMsi ('/a "{0}" TARGETDIR="{1}"' -f $candidate, $stage)
-    $apps = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Filter 'KOGG LINK.exe')
-    if ($apps.Count -ne 1 -or $apps[0].VersionInfo.ProductVersion -ne '0.7.0') {
-        throw 'Expected exactly one 0.7.0 executable in the administrative image.'
-    }
-    $assembly = [Reflection.Assembly]::LoadFrom($apps[0].FullName)
+    # Use the updater already installed on the runner. Only the signed feed is
+    # supplied locally so a prerelease can be tested before production rollout.
+    $assembly = [Reflection.Assembly]::LoadFrom($appPath)
+    if ($assembly.Location -ne $appPath) { throw 'Expected the installed application.' }
     $type = $assembly.GetType('KoggLink.Desktop.ReleaseUpdate', $true)
     $static = [Reflection.BindingFlags]'NonPublic,Public,Static'
     $instance = [Reflection.BindingFlags]'NonPublic,Public,Instance'
     $release = $type.GetMethod('Parse', $static).Invoke($null, [object[]]@([IO.File]::ReadAllText($manifest)))
+    if (-not $type.GetProperty('IsNewer', $instance).GetValue($release, $null) -or
+        $type.GetProperty('Version', $instance).GetValue($release, $null).ToString() -ne $targetVersion) {
+        throw "The installed updater did not recognize $targetVersion as a newer release."
+    }
     $parameters = [object[]]@($null, [Threading.CancellationToken]::None)
     $download = $type.GetMethod('DownloadAsync', $instance).Invoke($release, $parameters)
     if (-not $download.Wait((Get-RemainingMilliseconds))) { throw 'Updater download timed out.' }
@@ -134,15 +137,15 @@ do {
 if ($launched.Count -ne 1) { throw 'Expected one fresh instance of KOGG LINK.' }
 $app = $launched[0]
 Start-Sleep -Seconds 2
-if ($app.HasExited -or $app.Path -ne $appPath -or $app.MainModule.FileVersionInfo.ProductVersion -ne '0.7.0') {
+if ($app.HasExited -or $app.Path -ne $appPath -or $app.MainModule.FileVersionInfo.ProductVersion -ne $targetVersion) {
     throw 'The upgraded application did not stay running.'
 }
-Assert-Installed '0.7.0'
+Assert-Installed $targetVersion
 Assert-Preferences
-if (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{31566C15-D1EE-834A-BEC9-11985981D43F}') {
+if (Test-Path -LiteralPath $baselineRegistration) {
     throw 'The baseline installer is still registered.'
 }
-Write-Host 'PASS Upgraded to 0.7.0, relaunched, and preserved all four shortcuts and saved preferences.'
+Write-Host "PASS Upgraded to $targetVersion, relaunched, and preserved all four shortcuts and saved preferences."
 
 # The dashboard hides to the tray on window close. Stop only this runner's
 # freshly launched process, then allow its bundled runtime to exit on EOF.
